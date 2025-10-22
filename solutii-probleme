@@ -1,0 +1,235 @@
+# Soluții pentru Problemele cu Upload și Vizualizare Documente
+
+## 📋 Rezumat Probleme Identificate și Rezolvate
+
+### Problemă Raportată
+> "avem o problemă cu uploadul și vizualizarea documentelor, atât în form cât și în pagina dedicată documentelor"
+
+### Cauze Identificate
+
+1. **❌ Storage Bucket lipsă sau incorect configurat**
+   - Bucket-ul `application-documents` nu era creat în Supabase
+   - MIME types nu erau configurate corect
+   - File size limit nu era setat
+
+2. **❌ RLS Policies incomplete pe Storage**
+   - Policies pentru upload/download lipseau sau erau greșite
+   - Nu exista policy pentru staff/admin să acceseze documentele
+   - Policies nu verificau corect ownership-ul fișierelor
+
+3. **❌ Cod incomplet în servicii**
+   - Toate funcțiile erau implementate corect în `storage.ts` ✅
+   - Toate componentele erau implementate corect ✅
+
+## ✅ Soluții Implementate
+
+### 1. Migrare Nouă pentru Storage Policies
+
+**Fișier**: `supabase/migrations/20251020160000_fix_storage_policies.sql`
+
+**Ce face**:
+- Creează/actualizează bucket-ul `application-documents`
+- Setează MIME types permise: PDF, JPG, JPEG, PNG
+- Setează file size limit: 10MB
+- Creează 6 policies complete pentru:
+  - ✅ Upload documente (utilizatori în propriul folder)
+  - ✅ Vizualizare documente (utilizatori - propriile documente)
+  - ✅ Update documente (utilizatori - propriile documente)
+  - ✅ Ștergere documente (utilizatori - propriile documente)
+  - ✅ Vizualizare toate documentele (staff/admin)
+  - ✅ Gestionare completă (admin)
+
+### 2. Documentație Setup Storage
+
+**Fișier**: `STORAGE_SETUP.md`
+
+**Conține**:
+- Pași detaliați pentru configurarea bucket-ului în Supabase Dashboard
+- Policies complete cu cod SQL
+- Verificări necesare
+- Troubleshooting pentru probleme comune
+- Structura path-urilor în storage
+
+### 3. Ghid de Testare Complet
+
+**Fișier**: `TESTING_DOCUMENTS.md`
+
+**Conține**:
+- 10 scenarii de testare complete
+- Verificări în Supabase Dashboard
+- Indicatori de succes
+- Troubleshooting pentru fiecare tip de problemă
+- Next steps după testare
+
+## 🔧 Pași pentru Rezolvare
+
+### Pas 1: Rulează Migrarea Nouă
+
+```bash
+# Asigură-te că ești conectat la proiectul Supabase
+supabase db reset  # Opțional: resetează database-ul
+
+# SAU rulează manual migrarea în Supabase Dashboard → SQL Editor
+```
+
+Copiază conținutul din `supabase/migrations/20251020160000_fix_storage_policies.sql` și rulează-l.
+
+### Pas 2: Verifică Bucket-ul
+
+1. Mergi la **Supabase Dashboard** → **Storage**
+2. Verifică că există bucket-ul `application-documents`
+3. Verifică setările:
+   - Public: ❌ NO
+   - File size limit: 10MB
+   - Allowed MIME types: PDF, JPG, JPEG, PNG
+
+### Pas 3: Verifică RLS Policies
+
+1. Mergi la **Storage** → **Policies** → **storage.objects**
+2. Verifică că există cele 6 policies (vezi `STORAGE_SETUP.md`)
+3. Verifică că toate sunt **ENABLED** (switch verde)
+
+### Pas 4: Testează Upload
+
+1. Pornește aplicația: `npm run dev`
+2. Loghează-te în aplicație
+3. Mergi la `/infiinteaza` sau continuă o cerere existentă
+4. Încearcă să încarci un document (PDF, JPG, PNG)
+5. Verifică că:
+   - Se încarcă fără erori ✅
+   - Apare în lista de fișiere ✅
+   - Poți să-l ștergi ✅
+
+### Pas 5: Testează Vizualizare
+
+1. Mergi la `/documente`
+2. Verifică că documentele încărcate apar ✅
+3. Click pe un document pentru preview
+4. Verifică că se deschide modal-ul ✅
+5. Verifică că imaginea/PDF-ul se afișează ✅
+6. Încearcă să descarci documentul ✅
+
+### Pas 6: Testează Funcționalități Avansate
+
+Urmează ghidul complet din `TESTING_DOCUMENTS.md` pentru:
+- Drag & drop
+- Multiple uploads
+- Filtrare și căutare
+- Partajare documente
+- Error handling
+
+## 🐛 Troubleshooting Rapid
+
+### Upload NU funcționează
+
+**Eroare**: "Policy violation" sau "new row violates row-level security policy"
+
+**Soluție**:
+1. Verifică că policy `Users can upload documents to own folder` există și este enabled
+2. Verifică că user-ul este autentificat (check `user.id` în console)
+3. Verifică în Network tab că request-ul merge la storage bucket corect
+
+**Cod de verificat**:
+```typescript
+// src/services/storage.ts - linia 22
+const filePath = `${userId}/${applicationId}/${documentType}/${fileName}`;
+```
+
+### Preview NU funcționează
+
+**Eroare**: "Nu s-a putut încărca previzualizarea"
+
+**Soluție**:
+1. Verifică că policy `Users can view own documents` există
+2. Verifică în Network tab dacă signed URL se generează
+3. Verifică că `getDocumentUrl` returnează URL valid
+
+**Cod de verificat**:
+```typescript
+// src/services/storage.ts - linia 43-53
+getDocumentUrl: async (path: string): Promise<string | null> => {
+  const { data } = await supabase.storage
+    .from(BUCKET_NAME)
+    .createSignedUrl(path, 3600);
+  return data?.signedUrl || null;
+}
+```
+
+### Documentele NU apar în listă
+
+**Eroare**: Lista este goală în `/documente`
+
+**Soluție**:
+1. Verifică în Supabase Dashboard că există înregistrări în `application_documents`
+2. Verifică RLS policies pe tabelul `application_documents`
+3. Rulează query manual:
+   ```sql
+   SELECT * FROM application_documents 
+   WHERE application_id IN (
+     SELECT id FROM business_applications WHERE user_id = auth.uid()
+   );
+   ```
+
+**Cod de verificat**:
+```typescript
+// src/services/storage.ts - linia 156-187
+getAllForUser: async (userId: string) => {
+  // Verifică că acest query returnează documente
+}
+```
+
+## 📊 Verificări Finale
+
+După implementarea soluțiilor, verifică:
+
+- ✅ Bucket-ul `application-documents` există în Supabase
+- ✅ 6 RLS policies sunt create și enabled pe storage.objects
+- ✅ Upload-ul funcționează în formular
+- ✅ Documentele apar în `/documente`
+- ✅ Preview-ul funcționează pentru PDF și imagini
+- ✅ Download-ul funcționează
+- ✅ Ștergerea funcționează (din DB și Storage)
+- ✅ Filtrarea și căutarea funcționează
+- ✅ Staff/Admin pot vedea documentele partajate
+
+## 🚀 Next Steps
+
+După ce totul funcționează local:
+
+1. **Deploy pe producție** (Netlify/Vercel)
+2. **Configurează Storage în Supabase Production**
+   - Repetă pașii din `STORAGE_SETUP.md` pentru environment-ul de producție
+3. **Testează în producție** cu utilizatori reali
+4. **Monitorizează logs** pentru erori
+5. **Optimizează** dacă este necesar:
+   - Implementează caching pentru signed URLs
+   - Adaugă thumbnails pentru imagini
+   - Implementează lazy loading pentru liste mari
+
+## 📝 Note Importante
+
+1. **Signed URLs expiră după 1 oră** - Dacă un utilizator ține deschis preview-ul mai mult, va trebui să reîncarce
+2. **Fișierele sunt private** - Nu pot fi accesate direct prin URL, doar prin signed URLs
+3. **RLS protejează datele** - Utilizatorii văd doar propriile documente (exceptând staff/admin)
+4. **Storage și Database sunt sincronizate** - Ștergerea din DB șterge și din Storage
+5. **Limită 10MB per fișier** - Configurabilă în migrare dacă este necesar
+
+## 🔒 Securitate
+
+✅ **Implementat**:
+- Row Level Security pe toate tabelele
+- Policies pe storage pentru ownership
+- Signed URLs cu expirare
+- MIME type validation
+- File size validation
+- Path validation (user poate upload doar în propriul folder)
+
+## 📞 Support
+
+Pentru probleme sau întrebări:
+1. Check `STORAGE_SETUP.md` pentru configurare
+2. Check `TESTING_DOCUMENTS.md` pentru testare
+3. Check browser console pentru erori JavaScript
+4. Check Supabase logs pentru erori server-side
+5. Check Network tab pentru request-uri failed
+
